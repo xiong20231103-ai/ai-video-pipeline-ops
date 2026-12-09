@@ -4,8 +4,6 @@ from datetime import datetime,timezone
 
 INFLIGHT={'requested','accepted','running','recovering','persisted','receiver_acknowledged','workbench_acknowledged','executing'}
 BLOCKED={'failed','blocked','stalled','login_required'}
-# Normal hand-offs pass through these phases for a few seconds; only report
-# them once the same episode has been observed for this many seconds.
 CONFIRM_AFTER={'capcut_draft_release_pending':120}
 
 def object_value(value):
@@ -29,6 +27,24 @@ def fact(kind,identity,phase,code,message,*,severity='normal',once=False):
  code=public_text(code,100);phase=public_text(phase,80);message=public_text(message)
  base=digest([kind,fields,phase,code])
  return {'baseKey':base,'kind':kind,'identity':fields,'phase':phase,'code':code,'message':message,'severity':severity,'once':once}
+def replenishment_received(body,current,identity):
+ queue=body.get('receiverQueue') or {}
+ if not isinstance(queue,dict) or queue.get('error'):return 0
+ urls=set();parent=identity['canonicalTaskId']
+ for child in queue.get('items') or []:
+  if not isinstance(child,dict):continue
+  cid=child.get('taskId')
+  if not cid or child.get('replenishForTaskId')!=parent:continue
+  if child.get('canonicalTaskId') not in (None,'',cid,parent):continue
+  if child.get('replenishmentParentBatchId') not in (None,'',identity['batchId']):continue
+  if child.get('status') not in {'pending_confirmation','imported_waiting_start','running','downloading'}:continue
+  if child.get('project')!=(current.get('project') or identity.get('project')) or child.get('material')!=current.get('material'):continue
+  date=current.get('productionDate') or current.get('date')
+  if not date or (child.get('productionDate') or child.get('date'))!=date:continue
+  values=child.get('urls') or []
+  if isinstance(values,list):urls.update(u.strip() for u in values if isinstance(u,str) and u.strip())
+ return len(urls)
+
 def current_facts(body,*,cloud_inflight=False):
  """Only current task-scoped facts; aggregate/date failures are never events."""
  body=object_value(body);status=object_value(body.get('currentProjectStatus'));identity=status.get('identity') or {}
@@ -43,8 +59,9 @@ def current_facts(body,*,cloud_inflight=False):
  if missing is None and type(current.get('expected')) is int and type(current.get('downloadCompleted')) is int and 0<=current['downloadCompleted']<current['expected']:
   missing=current['expected']-current['downloadCompleted']
  result=[];gap=bool(current.get('gapActive')) and type(missing) is int and missing>0
- if gap:
-  item=fact('download_gap',identity,'download','DOWNLOAD_LINKS_MISSING','下载需补链：'+str(missing)+'条')
+ outstanding=max(0,missing-replenishment_received(body,current,identity)) if gap else 0
+ if gap and outstanding:
+  item=fact('download_gap',identity,'download','DOWNLOAD_LINKS_MISSING','下载需补链：'+str(outstanding)+'条')
   if item:result.append(item)
  errors=status.get('errors')
  if not isinstance(errors,list):return result
@@ -72,7 +89,7 @@ def current_facts(body,*,cloud_inflight=False):
  login_needed=status.get('state')=='login_required' or any('LOGIN' in str(e.get('errorCode','')).upper() for e in errors if isinstance(e,dict))
  if (auto.get('enabled') is False and status.get('state') in BLOCKED and identity.get('attemptId') and control.get('allowed') is True
      and control.get('continueCanRetry') is True and control.get('stale') is not True
-     and control.get('state') not in INFLIGHT and not cloud_inflight and not running and not auto_running and not login_needed):
+     and control.get('state') not in INFLIGHT and not cloud_inflight and not running and not auto_running and not login_needed and not (gap and not outstanding)):
   if result:
    # One task/error must not produce a failure alert and another "continue"
    # alert for the same observation. The failure/gap carries the review hint.

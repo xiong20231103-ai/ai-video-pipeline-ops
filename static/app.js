@@ -3,20 +3,26 @@ function replenishmentQueueStatus(gap, queue) {
   const seen = new Set();
   let count = 0;
   let manual = false;
+  let processing = false;
+  const receivedUrls = new Set();
   for (const child of Array.isArray(queue) ? queue : []) {
     const id = String(child.taskId || "");
-    if (!id || seen.has(id) || !gap.taskId || child.replenishForTaskId !== gap.taskId || child.canonicalTaskId !== gap.taskId) continue;
+    if (!id || seen.has(id) || !gap.taskId || child.replenishForTaskId !== gap.taskId) continue;
+    if (child.canonicalTaskId && ![id, gap.taskId].includes(child.canonicalTaskId)) continue;
+    if (child.replenishmentParentBatchId && gap.batchId && child.replenishmentParentBatchId !== gap.batchId) continue;
     if (String(child.date || child.productionDate || "") !== String(gap.date || gap.productionDate || "")) continue;
-    if (child.project !== gap.project || child.material !== gap.material || child.status !== "pending_confirmation") continue;
+    if (child.project !== gap.project || child.material !== gap.material || !["pending_confirmation", "imported_waiting_start", "running", "downloading"].includes(child.status)) continue;
     seen.add(id);
     const urls = Array.isArray(child.urls) ? new Set(child.urls.filter(url => typeof url === "string" && url.trim())) : new Set();
     if (!urls.size) continue;
-    count += urls.size;
+    for (const url of urls) receivedUrls.add(url);
+    count = receivedUrls.size;
+    if (["running", "downloading"].includes(child.status)) processing = true;
     if (!["auto_start_first", "auto_start_sequential"].includes(String(child.startMode || ""))) manual = true;
   }
   const queued = Math.min(missing, count);
   const remaining = Math.max(0, missing - queued);
-  const message = queued ? `补链已收到 ${queued} 条，${manual ? "等待确认启动" : "排队中"}；素材仍缺 ${missing} 条${remaining ? `，另有 ${remaining} 条尚未补交` : "，请勿重复补交"}` : "";
+  const message = queued ? `补链已收到 ${queued} 条，${processing ? "正在下载核验" : manual ? "等待确认启动" : "等待当前生产完成后自动处理"}；${remaining ? `还有 ${remaining} 条尚未补交` : "无需重复补交"}（核验后更新缺口）` : "";
   return { queued, remaining, message };
 }
 
