@@ -5,6 +5,13 @@ from cloud.notification_runtime import NotificationWorker
 from contracts.cache import cache_key
 from test_notification_contract import summary
 class RuntimeTests(unittest.TestCase):
+ def test_gap_without_fresh_queue_requests_only_allowlisted_read(self):
+  from test_replenishment_received import fixture
+  b=fixture();b.pop('receiverQueue');self.put(b)
+  observations=self.worker.observations()
+  self.assertFalse(any(f['kind']=='download_gap' for _,_,items in observations for f in items))
+  with self.store.db() as db:
+   self.assertIsNotNone(db.execute('SELECT 1 FROM fetches WHERE key=?',(cache_key('GET','/api/dashboard'),)).fetchone())
  def setUp(self):
   self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup);self.now=1_800_000_000
   self.store=Store(Path(self.temp.name)/'console.db',clock=lambda:self.now);self.sent=[]

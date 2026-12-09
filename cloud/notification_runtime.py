@@ -2,7 +2,7 @@
 import http.client,json,sqlite3,threading
 from datetime import datetime,timedelta,timezone
 from contracts.cache import cache_key
-from cloud.notification_facts import current_facts,completion_facts,source_fresh,digest
+from cloud.notification_facts import current_facts,completion_facts,source_fresh,digest,with_replenishment_snapshot
 from cloud.notification_ledger import NotificationLedger
 from cloud.daily_report import DailyReports
 
@@ -44,6 +44,10 @@ class NotificationWorker:
    try:
     if source_fresh(row,now,180):
      body=json.loads(row['body'])
+     full=sources['/api/dashboard']
+     full_fresh=bool(full and source_fresh(dict(full),now,180))
+     if full_fresh:
+      body=with_replenishment_snapshot(body,json.loads(full['body']))
      if not isinstance(body,dict):raise ValueError('Invalid summary object')
      status=body.get('currentProjectStatus')
      box=body.get('currentTaskBox');ident=(status or {}).get('identity') if isinstance(status,dict) else None
@@ -53,7 +57,12 @@ class NotificationWorker:
       current=box.get('current')
       if not isinstance(current,dict) or not ident.get('batchId') or not ident.get('canonicalTaskId') or box.get('batchId')!=ident['batchId'] or (current.get('canonicalTaskId') or current.get('taskId'))!=ident['canonicalTaskId']:raise ValueError('Unmatched task identity')
      elif ident:raise ValueError('Missing current task box')
-     items=current_facts(body,cloud_inflight=inflight)
+      items=current_facts(body,cloud_inflight=inflight)
+      if ((body.get('currentTaskBox') or {}).get('current') or {}).get('gapActive') and not full_fresh:
+       # Refresh through the existing allowlisted GET queue, never contact
+       # home directly and never create an execution command.
+       self.store.enqueue_read(cache_key('GET','/api/dashboard'))
+       items=[item for item in items if item['kind'] not in {'download_gap','manual_attention'}]
      if isinstance(ident,dict) and status.get('state') in {'running','completed'} and not status['errors']:self.recovery_identity=ident
      if not source_fresh(row,now,60):items=[{k:v for k,v in i.items() if k!='needsManualReview'} for i in items if i['kind']!='manual_attention']
      observations.append(('current',row['version'],items))
