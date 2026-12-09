@@ -1,6 +1,6 @@
 import copy,unittest,subprocess
 from pathlib import Path
-from cloud.notification_facts import current_facts
+from cloud.notification_facts import current_facts,with_replenishment_snapshot
 
 def fixture():
  current=dict(taskId='parent',project='真黄颢',material='碳岩板',productionDate='12.9',gapActive=True,missingCount=2)
@@ -8,6 +8,10 @@ def fixture():
  return dict(currentProjectStatus=dict(identity=dict(batchId='batch',canonicalTaskId='parent',project='真黄颢'),errors=[]),currentTaskBox=dict(batchId='batch',current=current),receiverQueue=dict(items=[child]))
 
 class ReceivedTests(unittest.TestCase):
+ def test_real_summary_joins_queue_from_full_dashboard(self):
+  b=fixture();queue=b.pop('receiverQueue');gap=dict(b['currentTaskBox']['current'],batchId='batch');b['currentTaskBox']['current'].pop('productionDate')
+  joined=with_replenishment_snapshot(b,dict(projectGaps=dict(items=[gap]),receiverQueue=queue))
+  self.assertEqual([],current_facts(joined));self.assertNotIn('receiverQueue',b)
  def test_queued_and_running_do_not_request_more_links(self):
   for state in ['pending_confirmation','imported_waiting_start','running','downloading']:
    b=fixture();b['receiverQueue']['items'][0]['status']=state;self.assertEqual([],current_facts(b))

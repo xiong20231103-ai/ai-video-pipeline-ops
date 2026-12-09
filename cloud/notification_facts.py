@@ -45,6 +45,21 @@ def replenishment_received(body,current,identity):
   if isinstance(values,list):urls.update(u.strip() for u in values if isinstance(u,str) and u.strip())
  return len(urls)
 
+def with_replenishment_snapshot(summary,dashboard):
+ """Join only a fresh full snapshot to its exact parent in the summary."""
+ body=dict(summary);identity=(body.get('currentProjectStatus') or {}).get('identity') or {}
+ box=body.get('currentTaskBox') or {};current=box.get('current') or {}
+ parent=identity.get('canonicalTaskId') or identity.get('taskId')
+ for gap in (dashboard.get('projectGaps') or {}).get('items') or []:
+  if not isinstance(gap,dict) or gap.get('taskId')!=parent or gap.get('batchId')!=identity.get('batchId'):continue
+  if gap.get('project')!=identity.get('project'):continue
+  body['receiverQueue']=dashboard.get('receiverQueue') or {}
+  merged={**gap,**current}
+  merged['productionDate']=gap.get('productionDate') or gap.get('date') or box.get('productionDate')
+  body['currentTaskBox']={**box,'current':merged}
+  break
+ return body
+
 def current_facts(body,*,cloud_inflight=False):
  """Only current task-scoped facts; aggregate/date failures are never events."""
  body=object_value(body);status=object_value(body.get('currentProjectStatus'));identity=status.get('identity') or {}

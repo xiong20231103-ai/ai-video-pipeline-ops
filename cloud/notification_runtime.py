@@ -2,7 +2,7 @@
 import http.client,json,sqlite3,threading
 from datetime import datetime,timedelta,timezone
 from contracts.cache import cache_key
-from cloud.notification_facts import current_facts,completion_facts,source_fresh,digest
+from cloud.notification_facts import current_facts,completion_facts,source_fresh,digest,with_replenishment_snapshot
 from cloud.notification_ledger import NotificationLedger
 from cloud.daily_report import DailyReports
 
@@ -44,6 +44,9 @@ class NotificationWorker:
    try:
     if source_fresh(row,now,180):
      body=json.loads(row['body'])
+     full=sources['/api/dashboard']
+     if full and source_fresh(dict(full),now,180):
+      body=with_replenishment_snapshot(body,json.loads(full['body']))
      if not isinstance(body,dict):raise ValueError('Invalid summary object')
      status=body.get('currentProjectStatus')
      box=body.get('currentTaskBox');ident=(status or {}).get('identity') if isinstance(status,dict) else None
